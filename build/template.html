@@ -751,16 +751,19 @@ function vSearch() {
 const tokenize = s => s.normalize('NFC').split(/[\s.,;:!?«»“”„"()\[\]…—–]+/).map(t => t.replace(/^['‹›’]+|['‹›’]+$/g, '')).filter(Boolean);
 const sameSpelling = (a, b) => a.normalize('NFC').toLowerCase() === b.normalize('NFC').toLowerCase();
 // два указателя: точный (без тона, ɛ=e, ɔ=o, ŋ=n) — для сочетаний слов; свободный (ещё и без удвоений) — для отдельных слов
+const foldPhrase = t => tokenize(t).map(foldDn).filter(Boolean).join(' ');
+const FORM_PHR = new Map(), GLOSS_PHR = new Map();   // формы и значения из нескольких слов, ключ — слова через пробел
 const FORM_IDX = new Map(), FORM_LOOSE = new Map();
 const addTo = (map, k, item, same) => { if (!k) return; if (!map.has(k)) map.set(k, []); const arr = map.get(k); if (!arr.some(x => same(x, item))) arr.push(item); };
 E.forEach(e => e.variants.forEach(v => variantForms(v).forEach(f => {
   const it = { e, v, form: f }, same = (x, y) => x.e === y.e && x.form === y.form;
   addTo(FORM_IDX, foldDn(f), it, same); addTo(FORM_LOOSE, looseDn(f), it, same);
+  if (tokenize(f).length > 1) addTo(FORM_PHR, foldPhrase(f), it, same);
 })));
 const GLOSS_IDX = new Map(), GLOSS_LOOSE = new Map();
 PIDS.forEach(p => parseItems(PID[p].ex.parse).forEach(({ w, g }) => w.split(/\s*\/\s*/).forEach(raw => {
   if (!w) return;
-  [[GLOSS_IDX, foldDn(raw)], [GLOSS_LOOSE, looseDn(raw)]].forEach(([map, k]) => {
+  [[GLOSS_IDX, foldDn(raw)], [GLOSS_LOOSE, looseDn(raw)], ...(tokenize(raw).length > 1 ? [[GLOSS_PHR, foldPhrase(raw)]] : [])].forEach(([map, k]) => {
     if (!k) return;
     if (!map.has(k)) map.set(k, new Map());
     const m = map.get(k), key = g.toLowerCase() + '|' + raw.normalize('NFC').toLowerCase();
@@ -779,7 +782,8 @@ function analyze(text) {
   while (i < toks.length) {
     let hit = null;
     for (let n = Math.min(4, toks.length - i); n >= 2 && !hit; n--) {
-      const words = toks.slice(i, i + n), k = foldDn(words.join(' ')), r = lookup(k, false);
+      // сочетание ищется только среди форм, записанных в словаре тоже через пробел: «ka a» ≠ «kaa»
+      const words = toks.slice(i, i + n), k = words.map(foldDn).join(' '), r = { forms: FORM_PHR.get(k) || [], gloss: GLOSS_PHR.has(k) ? [...GLOSS_PHR.get(k).values()] : [] };
       if (r.forms.length || r.gloss.length) hit = { words, k, ...r };
     }
     if (!hit) { const words = [toks[i]], k = looseDn(toks[i]); hit = { words, k, ...lookup(k, true) }; }
@@ -1074,7 +1078,8 @@ function dnResults(text) {
   const toks = analyze(text);
   if (!toks.length) return '<p class="muted">В тексте нет слов на денди.</p>';
   const n = toks.length, ok = toks.filter(t => t.forms.length || t.gloss.length).length, guess = toks.filter(t => t.guess).length;
-  const exact = PIDS.find(p => foldDn(PID[p].ex.dendi) === foldDn(text)) || PIDS.find(p => looseDn(PID[p].ex.dendi) === looseDn(text));
+  const loosePhrase = t => tokenize(t).map(looseDn).filter(Boolean).join(' ');
+  const exact = PIDS.find(p => foldPhrase(PID[p].ex.dendi) === foldPhrase(text)) || PIDS.find(p => loosePhrase(PID[p].ex.dendi) === loosePhrase(text));
   const sim = exact ? [] : similarExamples(text);
   return `<p class="statline"><span>Найдено: <b>${ok}</b> из ${n}</span>${guess ? `<span>предположений: <b>${guess}</b></span>` : ''}${n - ok - guess ? `<span>нет в словаре: <b>${n - ok - guess}</b></span>` : ''}</p>
     ${exact ? `<div class="box"><span class="label">Эта фраза есть в словаре целиком</span>Ниже её полный пример с переводами и разбором.</div>${exCard(PID[exact].ex, null)}` : ''}
